@@ -1,23 +1,7 @@
 """Optional second-stage LLM rerank for shortlisted papers.
 
-Usage from `fetch_and_score.py`:
-
-    from llm_rerank import rerank
-    scored = rerank(scored, config)   # mutates each dict to add llm_score
-
-The function is a no-op (with a warning) when:
-  - `config["scoring"]["llm_rerank"]["enabled"]` is false, OR
-  - `ANTHROPIC_API_KEY` env var is missing.
-
-Caching: results are persisted to `data/llm_cache.json` keyed by `(model, paper_id)`.
-The cache is reset whenever the configured model OR knowledgebase content changes.
-
-Privacy: the LLM produces a one-sentence reason alongside its score, but the
-reason text is grounded in the (private) knowledgebase and could leak
-unpublished research ideas. Reasons are kept in the local cache file only and
-are NOT propagated onto paper dicts (so they never reach the public papers.json
-or dashboard). The cache itself is gitignored and persisted across CI runs via
-GitHub Actions cache.
+Returns (scored_papers, llm_warning) where llm_warning is None on success or
+a human-readable string if LLM reranking was skipped/aborted (e.g. no credits).
 """
 
 from __future__ import annotations
@@ -35,12 +19,21 @@ KB_PATH = REPO_ROOT / "data" / "knowledgebase.md"
 RATINGS_PATH = REPO_ROOT / "data" / "ratings.json"
 
 
-def load_knowledgebase() -> tuple[str | None, str | None]:
-    """Return (kb_text, kb_sha256) if data/knowledgebase.md exists, else (None, None).
+class FatalAPIError(Exception):
+    """Raised on non-retryable billing/auth errors to abort remaining batches."""
 
-    The KB gives the LLM a rich understanding of the researcher's focus, projects,
-    methods, and collaborators — far more context than the short `profile_brief`.
-    """
+
+def _is_credit_or_auth_error(exc: Exception) -> str | None:
+    """Return a short user-facing reason if exc is a credit/billing/auth error."""
+    msg = str(exc).lower()
+    if "credit balance is too low" in msg or "insufficient" in msg or "billing" in msg:
+        return "Anthropic credit balance too low — showing Stage-1 scores."
+    if "invalid x-api-key" in msg or "authentication" in msg or "401" in msg:
+        return "Anthropic API key invalid — showing Stage-1 scores."
+    return None
+
+
+def load_knowledgebase() -> tuple[str | None, str | None]:
     if not KB_PATH.exists():
         return None, None
     try:
@@ -52,11 +45,6 @@ def load_knowledgebase() -> tuple[str | None, str | None]:
 
 
 def load_ratings() -> tuple[dict[str, dict], str | None]:
-    """Return (ratings_dict, ratings_hash) from data/ratings.json, or ({}, None).
-
-    Ratings are stored as {paperId: {score: 1-5, rated_at: iso, title: str}}.
-    The hash is used for cache invalidation alongside model and kb_hash.
-    """
     if not RATINGS_PATH.exists():
         return {}, None
     try:
@@ -74,36 +62,31 @@ def load_ratings() -> tuple[dict[str, dict], str | None]:
 
 
 def build_calibration_section(ratings: dict[str, dict], max_per_group: int = 25) -> str:
-    """Build a prompt section from researcher ratings for LLM calibration.
-
-    Only includes 4-5 star (high) and 1-2 star (low) papers. 3-star is neutral.
-    Returns an empty string if no qualifying ratings exist.
-    """
-    high: list[tuple[str, int]] = []
-    low: list[tuple[str, int]] = []
+    high: list[tuple[str, int, str]] = []
+    low: list[tuple[str, int, str]] = []
     for pid, info in ratings.items():
         score = info.get("score", 0)
         title = info.get("title") or pid
+        rated_at = info.get("rated_at", "")
         if score >= 4:
-            high.append((title, score))
-        elif score <= 2 and score >= 1:
-            low.append((title, score))
+            high.append((title, score, rated_at))
+        elif 1 <= score <= 2:
+            low.append((title, score, rated_at))
     if not high and not low:
         return ""
-    # Sort by recency (most recent first) then cap
-    high.sort(key=lambda x: ratings.get(x[0], {}).get("rated_at", ""), reverse=True)
-    low.sort(key=lambda x: ratings.get(x[0], {}).get("rated_at", ""), reverse=True)
+    high.sort(key=lambda x: x[2], reverse=True)
+    low.sort(key=lambda x: x[2], reverse=True)
     high = high[:max_per_group]
     low = low[:max_per_group]
 
     lines = ["\n--- CALIBRATION FROM RESEARCHER RATINGS ---"]
     if high:
         lines.append("Papers the researcher rated highly (score similar papers higher):")
-        for title, s in high:
+        for title, s, _ in high:
             lines.append(f'- "{title}" ({s}\u2605)')
     if low:
         lines.append("Papers the researcher rated poorly (score similar papers lower):")
-        for title, s in low:
+        for title, s, _ in low:
             lines.append(f'- "{title}" ({s}\u2605)')
     lines.append("--- END CALIBRATION ---")
     return "\n".join(lines)
@@ -115,11 +98,6 @@ def build_calibration_section(ratings: dict[str, dict], max_per_group: int = 25)
 def _load_cache(
     cache_path: Path, model: str, kb_hash: str | None, ratings_hash: str | None
 ) -> dict[str, dict]:
-    """Load existing cache. Reset on model, KB, or ratings mismatch.
-
-    KB content and ratings calibration are baked into the system prompt, so
-    any change invalidates existing scores — we want fresh judgment.
-    """
     if not cache_path.exists():
         return {}
     try:
@@ -127,24 +105,10 @@ def _load_cache(
             data = json.load(f)
     except (OSError, json.JSONDecodeError):
         return {}
-    if data.get("model") != model:
-        print(
-            f"  llm_rerank: cached model={data.get('model')!r} differs from "
-            f"config model={model!r} — resetting cache"
-        )
-        return {}
-    if data.get("kb_hash") != kb_hash:
-        print(
-            f"  llm_rerank: cached kb_hash={data.get('kb_hash')!r} differs from "
-            f"current kb_hash={kb_hash!r} — resetting cache"
-        )
-        return {}
-    if data.get("ratings_hash") != ratings_hash:
-        print(
-            f"  llm_rerank: cached ratings_hash={data.get('ratings_hash')!r} differs from "
-            f"current ratings_hash={ratings_hash!r} — resetting cache"
-        )
-        return {}
+    for key, current in [("model", model), ("kb_hash", kb_hash), ("ratings_hash", ratings_hash)]:
+        if data.get(key) != current:
+            print(f"  llm_rerank: cached {key}={data.get(key)!r} != {current!r} — resetting cache")
+            return {}
     return dict(data.get("entries") or {})
 
 
@@ -166,19 +130,18 @@ def _save_cache(
         json.dump(payload, f, indent=2, ensure_ascii=False)
 
 
-# ---------- prompt + parsing ----------
+# ---------- prompt + batch parsing ----------
 
 
 _SYSTEM_PROMPT_TEMPLATE = (
-    "You are filtering academic papers for a researcher. Score each paper from 0 "
-    "(irrelevant) to 100 (must-read) based on how well it matches the researcher's "
-    "active work, methods, and interests as described below. Prioritise direct "
-    "overlap with their listed core research areas and active projects over "
-    "generic topical similarity. Reward papers that would be genuinely useful to "
-    "their current projects; penalise tangential matches even if they share "
-    "buzzwords. Give a single concise sentence justifying the score. Always "
-    "respond as a JSON object with keys 'score' (integer 0-100) and 'reason' "
-    "(string). No prose outside the JSON.\n\n"
+    "You are filtering academic papers for a researcher. For EACH paper provided, "
+    "score it from 0 (irrelevant) to 100 (must-read) based on how well it matches "
+    "the researcher's active work, methods, and interests below. Prioritise direct "
+    "overlap with their listed core research areas and active projects over generic "
+    "topical similarity. Give a single concise sentence justifying each score. "
+    "Respond ONLY as a JSON array of objects, one per input paper, with keys: "
+    "'idx' (integer matching the input index), 'score' (integer 0-100), and "
+    "'reason' (string). No prose outside the JSON array.\n\n"
     "--- RESEARCHER PROFILE ---\n"
     "{profile}\n"
     "--- END PROFILE ---"
@@ -192,60 +155,84 @@ def _build_system_prompt(profile: str, calibration: str = "") -> str:
     return prompt
 
 
-def _build_user_prompt(paper: dict) -> str:
-    abstract = (paper.get("abstract") or "").strip()
-    if len(abstract) > 1800:
-        abstract = abstract[:1800].rstrip() + "…"
-    return (
-        f"Paper title: {paper.get('title', '').strip()}\n"
-        f"Paper abstract: {abstract or '(no abstract available)'}\n\n"
-        "Respond with JSON only."
-    )
+def _build_batch_prompt(batch: list[dict]) -> str:
+    parts = []
+    for idx, paper in enumerate(batch):
+        abstract = (paper.get("abstract") or "").strip()
+        if len(abstract) > 1200:
+            abstract = abstract[:1200].rstrip() + "…"
+        parts.append(
+            f"[{idx}] Title: {paper.get('title', '').strip()}\n"
+            f"Abstract: {abstract or '(no abstract)'}"
+        )
+    return "\n\n".join(parts) + "\n\nRespond with a JSON array only."
 
 
-def _parse_response(text: str) -> dict | None:
-    """Parse the LLM's JSON response into {score, reason}."""
+def _parse_batch_response(text: str, batch: list[dict]) -> dict[str, dict]:
     if not text:
-        return None
+        return {}
     text = text.strip()
-    # Strip markdown fences if the model added them.
     if text.startswith("```"):
         text = text.strip("`")
-        # remove leading 'json\n'
         if text.lower().startswith("json"):
-            text = text[4:].lstrip("\n").lstrip()
-    # Find the first {...} block.
-    start = text.find("{")
-    end = text.rfind("}")
+            text = text[4:].lstrip()
+    start = text.find("[")
+    end = text.rfind("]")
     if start == -1 or end == -1 or end <= start:
-        return None
+        return {}
     try:
-        obj = json.loads(text[start : end + 1])
+        arr = json.loads(text[start : end + 1])
     except json.JSONDecodeError:
-        return None
-    score = obj.get("score")
-    reason = obj.get("reason")
-    if not isinstance(score, (int, float)) or not isinstance(reason, str):
-        return None
-    return {"score": max(0, min(100, int(round(score)))), "reason": reason.strip()}
+        return {}
+    if not isinstance(arr, list):
+        return {}
+
+    out: dict[str, dict] = {}
+    for item in arr:
+        if not isinstance(item, dict):
+            continue
+        idx = item.get("idx")
+        score = item.get("score")
+        reason = item.get("reason")
+        if (
+            isinstance(idx, int)
+            and 0 <= idx < len(batch)
+            and isinstance(score, (int, float))
+            and isinstance(reason, str)
+        ):
+            pid = batch[idx]["id"]
+            out[pid] = {
+                "score": max(0, min(100, int(round(score)))),
+                "reason": reason.strip(),
+            }
+    return out
 
 
-# ---------- async dispatch ----------
+# ---------- async batch dispatch ----------
 
 
-async def _score_one(client, model: str, system: str, user: str) -> dict | None:
+async def _score_batch(
+    client,
+    model: str,
+    system_blocks: list[dict],
+    batch: list[dict],
+) -> dict[str, dict]:
+    user_prompt = _build_batch_prompt(batch)
     try:
         msg = await client.messages.create(
             model=model,
-            max_tokens=200,
-            system=system,
-            messages=[{"role": "user", "content": user}],
+            max_tokens=160 * len(batch),
+            system=system_blocks,
+            messages=[{"role": "user", "content": user_prompt}],
         )
     except Exception as e:
-        print(f"  llm_rerank: API error: {e}", file=sys.stderr)
-        return None
+        fatal_msg = _is_credit_or_auth_error(e)
+        if fatal_msg:
+            raise FatalAPIError(fatal_msg) from e
+        print(f"  llm_rerank: batch API error: {e}", file=sys.stderr)
+        return {}
     text_blocks = [b.text for b in msg.content if getattr(b, "type", None) == "text"]
-    return _parse_response("".join(text_blocks))
+    return _parse_batch_response("".join(text_blocks), batch)
 
 
 async def _score_many(
@@ -253,57 +240,92 @@ async def _score_many(
     model: str,
     system_prompt: str,
     max_concurrent: int,
-) -> dict[str, dict]:
+    batch_size: int,
+) -> tuple[dict[str, dict], str | None]:
     from anthropic import AsyncAnthropic
 
     client = AsyncAnthropic()
-    sem = asyncio.Semaphore(max_concurrent)
+    # Ephemeral prompt caching on the KB + calibration system prompt (~90% input savings)
+    system_blocks = [
+        {
+            "type": "text",
+            "text": system_prompt,
+            "cache_control": {"type": "ephemeral"},
+        }
+    ]
+    batches = [
+        papers_to_score[i : i + batch_size]
+        for i in range(0, len(papers_to_score), batch_size)
+    ]
+
     results: dict[str, dict] = {}
+    abort_reason: str | None = None
+    sem = asyncio.Semaphore(max_concurrent)
 
-    async def worker(paper: dict) -> None:
-        async with sem:
-            user_prompt = _build_user_prompt(paper)
-            parsed = await _score_one(client, model, system_prompt, user_prompt)
-            if parsed is not None:
+    # Warm the prompt cache with batch 0 first (also fails fast if out of credits)
+    if batches:
+        try:
+            first = await _score_batch(client, model, system_blocks, batches[0])
+            now_iso = datetime.now(timezone.utc).isoformat()
+            for pid, parsed in first.items():
                 parsed["model"] = model
-                parsed["scored_at"] = datetime.now(timezone.utc).isoformat()
-                results[paper["id"]] = parsed
+                parsed["scored_at"] = now_iso
+                results[pid] = parsed
+        except FatalAPIError as e:
+            return results, str(e)
 
-    await asyncio.gather(*(worker(p) for p in papers_to_score))
-    return results
+    async def worker(batch: list[dict]) -> None:
+        nonlocal abort_reason
+        if abort_reason is not None:
+            return
+        async with sem:
+            if abort_reason is not None:
+                return
+            try:
+                parsed_map = await _score_batch(client, model, system_blocks, batch)
+            except FatalAPIError as e:
+                abort_reason = str(e)
+                return
+            now_iso = datetime.now(timezone.utc).isoformat()
+            for pid, parsed in parsed_map.items():
+                parsed["model"] = model
+                parsed["scored_at"] = now_iso
+                results[pid] = parsed
+
+    if len(batches) > 1:
+        await asyncio.gather(*(worker(b) for b in batches[1:]))
+
+    return results, abort_reason
 
 
 # ---------- public entrypoint ----------
 
 
-def rerank(scored: list[dict], config: dict) -> list[dict]:
-    """Stage 2: re-score shortlisted papers with the Anthropic API.
+def rerank(scored: list[dict], config: dict) -> tuple[list[dict], str | None]:
+    """Stage 2: re-score shortlisted papers with Claude.
 
-    Mutates each paper dict above the threshold to add `llm_score` and `llm_reason`.
-    Recomputes `final_score` and `tier` from the blend. Returns the same list,
-    re-sorted by the new final_score.
+    Returns (scored_papers, llm_warning). If credits are exhausted or the key
+    is missing, gracefully falls back to Stage-1 scores and returns a warning.
     """
     rcfg = (config.get("scoring") or {}).get("llm_rerank") or {}
     if not rcfg.get("enabled"):
         print("  llm_rerank: disabled in config; skipping")
-        return scored
+        return scored, None
 
     api_key = os.environ.get("ANTHROPIC_API_KEY")
     if not api_key:
-        print(
-            "  llm_rerank: ANTHROPIC_API_KEY not set; skipping LLM rerank "
-            "(set the env var locally or add as a GitHub secret to enable)",
-            file=sys.stderr,
-        )
-        return scored
+        warn = "ANTHROPIC_API_KEY not set — showing Stage-1 scores."
+        print(f"::warning::{warn}", file=sys.stderr)
+        return scored, warn
 
-    model = rcfg.get("model", "claude-sonnet-4-6")
-    threshold = float(rcfg.get("apply_to_min_score", 30))
+    model = rcfg.get("model", "claude-haiku-4-5")
+    threshold = float(rcfg.get("apply_to_min_score", 18))
+    max_candidates = int(rcfg.get("max_candidates", 180))
+    batch_size = max(1, int(rcfg.get("batch_size", 10)))
     blend_w = float(rcfg.get("blend_weight", 0.5))
     cache_path = REPO_ROOT / rcfg.get("cache_path", "data/llm_cache.json")
-    max_concurrent = int(rcfg.get("max_concurrent", 5))
+    max_concurrent = int(rcfg.get("max_concurrent", 2))
 
-    # Prefer data/knowledgebase.md (rich KB) over the short profile_brief.
     kb_text, kb_hash = load_knowledgebase()
     if kb_text:
         profile = kb_text
@@ -313,46 +335,50 @@ def rerank(scored: list[dict], config: dict) -> list[dict]:
             rcfg.get("profile_brief")
             or ", ".join((config.get("research_profile") or {}).get("tier1_keywords") or [])
         )
-        print("  llm_rerank: no data/knowledgebase.md found; using profile_brief from config")
+        print("  llm_rerank: no data/knowledgebase.md found; using profile_brief")
 
-    # Load researcher ratings for calibration (few-shot examples in the prompt).
     ratings, ratings_hash = load_ratings()
-    calibration = ""
-    if ratings:
-        calibration = build_calibration_section(ratings)
-        n_cal = calibration.count("\n- ") if calibration else 0
-        print(f"  llm_rerank: using {n_cal} calibration examples from ratings (hash={ratings_hash})")
-
+    calibration = build_calibration_section(ratings) if ratings else ""
     system_prompt = _build_system_prompt(profile, calibration)
 
     cache = _load_cache(cache_path, model, kb_hash, ratings_hash)
-    shortlisted = [p for p in scored if p.get("final_score", 0) >= threshold]
+
+    # Pre-filter: floor + top-K by source-weighted Stage-1 score
+    eligible = [p for p in scored if p.get("final_score", 0) >= threshold]
+    eligible.sort(
+        key=lambda p: p.get("final_score", 0) * float(p.get("source_weight", 1.0)),
+        reverse=True,
+    )
+    shortlisted = eligible[:max_candidates]
     if not shortlisted:
         print(f"  llm_rerank: no papers above threshold ({threshold}); skipping")
-        return scored
+        return scored, None
 
     cached = [p for p in shortlisted if p["id"] in cache]
     fresh = [p for p in shortlisted if p["id"] not in cache]
     print(
-        f"  llm_rerank: {len(shortlisted)} candidates above {threshold:.0f}  "
-        f"({len(cached)} cached, {len(fresh)} new API calls)  model={model}"
+        f"  llm_rerank: {len(shortlisted)}/{len(eligible)} candidates "
+        f"(floor={threshold:.0f}, cap={max_candidates}) | "
+        f"{len(cached)} cached, {len(fresh)} new in {(len(fresh) + batch_size - 1) // batch_size} batches"
     )
 
+    llm_warning: str | None = None
     if fresh:
-        new_results = asyncio.run(
-            _score_many(fresh, model, system_prompt, max_concurrent)
+        new_results, abort_reason = asyncio.run(
+            _score_many(fresh, model, system_prompt, max_concurrent, batch_size)
         )
-        cache.update(new_results)
-        _save_cache(cache_path, model, kb_hash, ratings_hash, cache)
+        if new_results:
+            cache.update(new_results)
+            _save_cache(cache_path, model, kb_hash, ratings_hash, cache)
+        if abort_reason:
+            llm_warning = abort_reason
+            # GitHub Actions warning annotation (shows up prominently in workflow UI)
+            print(f"::warning::LLM rerank aborted: {abort_reason}", file=sys.stderr)
         print(
             f"  llm_rerank: scored {len(new_results)}/{len(fresh)} new papers; "
             f"cache now has {len(cache)} entries"
         )
 
-    # Apply scores back to the shortlisted papers.
-    # Note: we deliberately do NOT copy `reason` onto the paper dict — reasons
-    # are KB-grounded and may leak unpublished research details. They live only
-    # in data/llm_cache.json (gitignored, restored from Actions cache in CI).
     applied = 0
     for p in shortlisted:
         entry = cache.get(p["id"])
@@ -364,9 +390,6 @@ def rerank(scored: list[dict], config: dict) -> list[dict]:
         p["final_score"] = round(blend_w * p["stage1_score"] + (1 - blend_w) * p["llm_score"], 2)
         applied += 1
 
-    # Re-sort by blended score. Tier assignment is deferred to
-    # finalize_tiers_and_truncate() in fetch_and_score.py so caps and floors
-    # are applied once, after all score adjustments are settled.
     scored.sort(key=lambda p: p["final_score"], reverse=True)
-    print(f"  llm_rerank: applied LLM scores to {applied} papers; pipeline complete")
-    return scored
+    print(f"  llm_rerank: applied LLM scores to {applied} papers")
+    return scored, llm_warning
