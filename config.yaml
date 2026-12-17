@@ -145,18 +145,16 @@ scoring:
   # Optional second-stage LLM rerank.
   # Set enabled=true and export ANTHROPIC_API_KEY (locally) or add it as a GitHub
   # secret (CI). Without the key the pipeline still runs and just skips the LLM stage.
-  llm_rerank:
+    llm_rerank:
     enabled: true
-    # Options:
-    #   claude-haiku-4-5   — fastest + cheapest
-    #   claude-sonnet-4-6  — smarter, ~3x cost
-    # Changing the model invalidates the LLM cache automatically.
     model: claude-haiku-4-5
-    apply_to_min_score: 0
-    blend_weight: 0.5                     # 0.5 stage1 + 0.5 llm = final
-    cache_path: data/llm_cache.json       # disk cache, keyed by paper id + model + kb hash
-    max_concurrent: 1                     # limit parallel API calls
-    # profile_brief is used only as a fallback when data/knowledgebase.md is absent.
+    apply_to_min_score: 18              # skip obvious misses (was 0)
+    max_candidates: 180                 # hard weekly cap (dashboard keeps 112)
+    batch_size: 10                      # 10 papers per API call -> ~18 calls total
+    blend_weight: 0.5
+    cache_path: data/llm_cache.json
+    max_concurrent: 2                   # safe with batching (only ~18 calls total)
+
     profile_brief: |
       Medical oncologist and PhD candidate focusing on antibody drug conjugate (ADC)
       biomarkers. Expertise in DIA-MS and targeted (SRM/PRM) proteomics (ProCan), ADC
