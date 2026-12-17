@@ -346,13 +346,49 @@
       "tier": "high"
     },
     {
-      "id": "10.1016/j.annonc.2026.11.001",
-      "title": "ESCAT v2: a useful and evolving tool for a sound and pragmatic approach to precision oncology",
+      "id": "10.1016/j.mcpro.2026.101724",
+      "title": "Background proteome correction promotes confident identification of dynamic protein-protein interactions between different biological contexts",
       "authors": [
-        "D. Roda, V. Gambardella, Andrés Cervantes"
+        "Melina A. Brunelli, Lisa Morishita-Cartwright, Sophia K. Chau, Natalie M. Clark, D.R. Mani, Samuel A. Myers"
       ],
-      "abstract": "Advances in our understanding of the molecular biology of solid tumors have improved the development of molecularly matched, personalized therapeutic strategies in oncology. The concept of oncogene addiction has become a cornerstone of precision oncology, providing the biological rationale for targeting specific molecular alterations. Beyond tumor-specific genomic alterations, increasing attention is being directed toward actionable molecular targets with potential therapeutic relevance across different tumor types, supporting the development of tumor-agnostic treatment approaches.",
-      "url": "https://www.annalsofoncology.org/article/S0923-7534(26)08659-X/fulltext?rss=yes",
+      "abstract": "Affinity purification-mass spectrometry (AP-MS) enables the characterization of protein-protein interactions (PPIs), and the ease and sensitivity of such experiments has progressively increased. Beyond steady-state interactions of target proteins, a strong interest has emerged in monitoring how PPIs change upon significant biological perturbations, such as in disease contexts or small molecule modulation of the target protein. These perturbations likely not only induce PPI changes but can also lead to altered expression of proteins not of direct interest.",
+      "url": "https://www.mcponline.org/article/S1535-9476(26)00220-3/fulltext?rss=yes",
+      "journal": "Molecular & Cellular Proteomics",
+      "source_weight": 1.0,
+      "published": "2026-12-14T00:00:00+00:00",
+      "doi": "10.1016/j.mcpro.2026.101724",
+      "arxiv_id": null,
+      "final_score": 57.04,
+      "embedding_score": 75.06,
+      "keyword_score": 15.0,
+      "max_cosine_raw": 0.5896,
+      "max_cosine_weighted": 0.5328,
+      "recency_weight_used": 0.904,
+      "top_match_added_year": 2026,
+      "top_match_title": "Protein-level batch-effect correction enhances robustness in MS-based proteomics",
+      "matched_keywords": [
+        "mass spectrometry"
+      ],
+      "auto_keywords": [
+        "protein-protein interactions",
+        "biological",
+        "contexts",
+        "background",
+        "proteome",
+        "correction"
+      ],
+      "llm_score": null,
+      "raw_final_score": 57.04,
+      "tier": "high"
+    },
+    {
+      "id": "10.1016/j.annonc.2026.12.001",
+      "title": "Reply to the Letter to the Editor ‘ILD with datopotamab deruxtecan combinations: a warning signal we should not ignore’",
+      "authors": [
+        "J.W. Riess, S.B. Goldberg"
+      ],
+      "abstract": "We thank Dr Pons-Tostivint and colleagues for their interest in our results from the ORCHARD trial module evaluating osimertinib plus datopotamab deruxtecan (Dato-DXd) in patients with EGFR-mutated advanced non-small cell lung cancer (NSCLC) and progression on first-line osimertinib. We agree that understanding the potential for increased risk of interstitial lung disease (ILD) with Dato-DXd combinations is important; however, we caution that the conclusions made in the Letter to the Editor are based on early phase data and small patient numbers.",
+      "url": "https://www.annalsofoncology.org/article/S0923-7534(26)08765-X/fulltext?rss=yes",
       "journal": "Annals of Oncology",
       "source_weight": 1.0,
       "published": "2026-12-14T00:00:00+00:00",
@@ -901,6 +937,84 @@
       ],
       "llm_score": null,
       "raw_final_score": 48.81,
+      "tier": "medium"
+    },
+    {
+      "id": "10.64898/2026.12.15.774124",
+      "title": "MetaLM: A Specialized Large Language Model and Agentic System for Generating and Executing Metagenomic Pipelines",
+      "authors": [
+        "AKOTENOU, G., Lamrabi, Y., El Allali, A."
+      ],
+      "abstract": "Background: Metagenomic analysis requires specialized knowledge to select tools, configure parameters, coordinate computational workflows, and interpret biological results. Large language model agents offer a means of translating natural-language research objectives into executable analyses. We investigated whether metagenomics-specific instruction tuning can support this process when combined with structured execution and validation. Results: We developed MetaGen-Inst, a curated dataset of 45,156 instruction-response records and used it to create MetaLM, an 8-billion-parameter language model adapted from Apertus. Using MetaLM as the reasoning engine, we developed MetaLM-Agent, a framework integrating workflow planning, tool use, output inspection, iterative error correction, and reproducible cohort-scale execution. On an independent 240-question metagenomics benchmark, MetaLM achieved a ROUGE-L score of 0.2398 and a BERTScore of 0.8690, compared with 0.1291 and 0.8246 for untuned Apertus. Multi-judge evaluation yielded an average score of 3.57/5, exceeding the evaluated general-purpose 8-billion-parameter baselines. We assessed end-to-end performance through independent reanalysis of three published studies. Across five gut-metagenome cohorts comprising 184 samples, MetaLMAgent recovered the reported direction and significance classification of case-control resistome associations. In genome-resolved analyses of five anammox enrichment cultures, three independent runs each recovered all 14 published metagenome-assembled genomes at 99% average nucleotide identity and reproduced the published abundance ranking and key nitrogen-metabolism gene patterns. In long-read analyses of 50 stool libraries from 25 individuals, three independent runs each recovered all 12 reported resistance-gene variants, with genomic localization matching the published assignments for 11 variants. Exploratory comparisons across nine model-prompt configurations held the agent framework constant while varying the reasoning model and prompt detail. With detailed analytical instructions, MetaLM, untuned Apertus, and a frontier model each reproduced the anammox study. With objective-only prompts, MetaLM reproduced the principal findings of both the anammox and long-read studies. Conclusions: MetaLM-Agent translates natural-language objectives into executed metagenomic workflows across short-read profiling, genome reconstruction, and long-read resistance analysis. These results support domain-specialized language models as components of agentic metagenomic analysis. The openly available instruction dataset, model adapters, and execution framework provide resources for reproducible analysis and further methodological development.",
+      "url": "https://www.biorxiv.org/content/10.64898/2026.12.15.774124v1?rss=1",
+      "journal": "bioRxiv Bioinformatics",
+      "source_weight": 0.76,
+      "published": "2026-12-16T00:00:00+00:00",
+      "doi": "10.64898/2026.12.15.774124",
+      "arxiv_id": null,
+      "final_score": 48.88,
+      "embedding_score": 85.44,
+      "keyword_score": 15.0,
+      "max_cosine_raw": 0.6482,
+      "max_cosine_weighted": 0.5816,
+      "recency_weight_used": 0.897,
+      "top_match_added_year": 2026,
+      "top_match_title": "An agentic AI framework for ingestion and standardization of single-cell RNA-seq data analysis",
+      "matched_keywords": [
+        "large language model"
+      ],
+      "auto_keywords": [
+        "language model",
+        "metalm",
+        "metagenomic",
+        "specialized",
+        "agentic",
+        "untuned apertus"
+      ],
+      "llm_score": null,
+      "raw_final_score": 64.31,
+      "tier": "medium"
+    },
+    {
+      "id": "10.1200/po-26-00778",
+      "title": "Incorporation of Cut-Point Robustness in the Discovery and Evaluation of Molecular Cancer Biomarkers",
+      "authors": [
+        "Miguel Lopez de Rodas",
+        "Barani Kumar Rajendran",
+        "Javier Ramos-Paradas",
+        "Carlos E. de Andrea",
+        "David L. Rimm",
+        "Hongyu Zhao",
+        "Kurt A. Schalper"
+      ],
+      "abstract": "JCO Precision Oncology, Volume 10, Issue 12, December 2026.",
+      "url": "https://ascopubs.org/doi/abs/10.1200/PO-26-00778?af=R",
+      "journal": "JCO Precision Oncology",
+      "source_weight": 1.0,
+      "published": null,
+      "doi": "10.1200/po-26-00778",
+      "arxiv_id": null,
+      "final_score": 48.74,
+      "embedding_score": 56.78,
+      "keyword_score": 30.0,
+      "max_cosine_raw": 0.493,
+      "max_cosine_weighted": 0.4469,
+      "recency_weight_used": 0.906,
+      "top_match_added_year": 2026,
+      "top_match_title": "A foundation model for clinical-grade computational pathology and rare cancers detection",
+      "matched_keywords": [
+        "precision oncology"
+      ],
+      "auto_keywords": [
+        "incorporation",
+        "cut-point",
+        "robustness",
+        "discovery",
+        "evaluation",
+        "molecular"
+      ],
+      "llm_score": null,
+      "raw_final_score": 48.74,
       "tier": "medium"
     },
     {
@@ -4558,8 +4672,10 @@
       "max_cosine_weighted": 0.4161,
       "recency_weight_used": 0.87,
       "top_match_added_year": 2025,
-      "top_match_title": "Active learning framework leveraging transcriptomics identifies modulators of disease phenotypes",
-      "matched_keywords": [],
+      "top_match_title": "CellFM: a large-scale foundation model pre-trained on transcriptomics of 100 million human cells",
+      "matched_keywords": [
+        "spatial transcriptomics"
+      ],
       "auto_keywords": [
         "natural product",
         "biosynthetic gene",
